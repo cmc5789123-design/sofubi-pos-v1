@@ -1176,7 +1176,18 @@ export default function App() {
     return Array.from(map.values()).sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name))
   })()
 
-  if (supabase && (authLoading || !sessionUser)) {
+  if (!supabase) {
+    return <main className="app" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px' }}>
+      <section className="panel" style={{ width: '100%', maxWidth: '520px', padding: '28px' }}>
+        <div className="eyebrow">{t('系統設定', 'システム設定')}</div>
+        <h1 style={{ marginTop: '8px' }}>SOFUBI POS</h1>
+        <h2>{t('雲端登入尚未設定', 'クラウドログインが未設定です')}</h2>
+        <p>{t('此版本未取得 Supabase 環境設定，因此已暫停 POS 操作，避免未登入時直接進入主畫面。請在 Vercel 專案設定的 Environment Variables 中確認 VITE_SUPABASE_URL 與 VITE_SUPABASE_ANON_KEY 已設定並包含 Preview 環境，然後重新部署。', 'このデプロイにはSupabase環境設定がありません。未ログインでPOSを操作できないよう停止しました。VercelのEnvironment VariablesでVITE_SUPABASE_URLとVITE_SUPABASE_ANON_KEYがPreview環境に設定されているか確認し、再デプロイしてください。')}</p>
+      </section>
+    </main>
+  }
+
+  if (authLoading || !sessionUser) {
     return <main className="app" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px' }}>
       <section className="panel" style={{ width: '100%', maxWidth: '420px', padding: '28px' }}>
         <div className="eyebrow">{t('展場銷售管理', 'イベント販売管理')}</div>
@@ -1519,24 +1530,3 @@ export default function App() {
         <form className="stock-adjustment-form" onSubmit={submitStockAdjustment}>
           <label className="form-field">{t('調整後庫存數量','調整後の在庫数')}<input type="number" min="0" step="1" required value={stockAdjustmentForm.newStock} onChange={e=>setStockAdjustmentForm(old=>old?({...old,newStock:e.target.value}):old)} /></label>
           <label className="form-field">{t('調整原因／備註','調整理由・メモ')}<textarea rows={3} required maxLength={300} value={stockAdjustmentForm.note} onChange={e=>setStockAdjustmentForm(old=>old?({...old,note:e.target.value}):old)} placeholder={t('例如：補貨 5 件、盤點少 1 件、瑕疵報廢','例：5個補充、棚卸差異、破損廃棄')} /></label>
-          <p className="hint">{t('系統會保存調整前後的數量差與原因，並同步到其他裝置。','変更差分と理由を履歴に保存し、他の端末へ同期します。')}</p>
-          <div className="product-form-actions"><button type="button" className="secondary" disabled={stockAdjustmentBusy} onClick={()=>setStockAdjustmentForm(null)}>{t('取消','キャンセル')}</button><button type="submit" className="primary" disabled={stockAdjustmentBusy}>{stockAdjustmentBusy?t('保存中…','保存中…'):t('確認調整','調整を保存')}</button></div>
-        </form>
-      </section></div>
-    })()}
-
-    {detail && <div className="modal-backdrop" onClick={() => setDetail(null)}><section className="modal" onClick={e => e.stopPropagation()}>
-      <div className="section-heading"><h2>{t('訂單明細','注文詳細')}</h2><button className="secondary" onClick={() => setDetail(null)}>{t('關閉','閉じる')}</button></div>
-      <p className="muted">{detail.eventName} · {new Date(detail.createdAt).toLocaleString(language)}</p>
-      <p className="muted">訂單 ID：{detail.id}</p>
-      <p className={`order-status status-${detail.status || 'completed'}`}>{t('訂單狀態：','注文状態：')}{orderStatusLabel(detail.status || 'completed', language)}</p>
-      {detail.items.map((item, i) => <div className="stock-row" key={`${item.productId}-${i}`}><span>{item.name}／{item.variant} × {item.quantity}</span><strong>{money(item.lineTotal, detail.currency || 'TWD', language)}</strong></div>)}
-      <div className="total"><span>{t(detail.payment, detail.payment === '信用卡' ? 'クレジットカード' : detail.payment === '電子支付' ? '電子決済' : '現金')}</span><strong>{money(detail.total, detail.currency || 'TWD', language)}</strong></div>
-      {detail.cashReceived != null && <div className="receipt-detail-row"><span>{t('實收金額','お預かり金額')}</span><strong>{money(detail.cashReceived, detail.currency || 'TWD', language)}</strong></div>}
-      {detail.changeDue != null && <div className="receipt-detail-row"><span>{t('找零','お釣り')}</span><strong>{money(detail.changeDue, detail.currency || 'TWD', language)}</strong></div>}
-      {detail.reversedAt && <div className="reversal-note"><strong>{t('取消／退款時間','取消・返金日時')}：</strong>{new Date(detail.reversedAt).toLocaleString(language)}{detail.reversalNote ? <p>{detail.reversalNote}</p> : null}</div>}
-      <p className="muted">{t('同步狀態：','同期状態：')}{detail.synced ? t('已同步','同期済み') : t('待同步','未同期')}</p>
-      {(detail.status || 'completed') === 'completed' && <div className="order-reversal-controls"><label className="form-field">{t('取消／退款備註（選填）','取消・返金メモ（任意）')}<textarea rows={2} value={reversalNote} onChange={e=>setReversalNote(e.target.value)} maxLength={300} placeholder={t('例如：重複結帳、客人退貨','例：二重会計、返品')} /></label><p className="hint">{t('取消或全額退款都會將整筆訂單商品數量加回庫存；刷卡取消或實際退款仍需自行操作。','取消・全額返金では注文全商品の在庫を戻します。カード取消や実際の返金は別途行ってください。')}</p><div className="reversal-actions"><button className="secondary" disabled={reversalBusy} onClick={()=>void reverseOrder('cancelled')}>{reversalBusy?t('處理中…','処理中…'):t('取消訂單並恢復庫存','注文取消・在庫を戻す')}</button><button className="danger-button" disabled={reversalBusy} onClick={()=>void reverseOrder('refunded')}>{reversalBusy?t('處理中…','処理中…'):t('記錄全額退款','全額返金を記録')}</button></div></div>}
-    </section></div>}
-  </main>
-}
