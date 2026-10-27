@@ -143,22 +143,6 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     const [p, e, o, m, ex, co] = await Promise.all([allProducts(), allEvents(), allOrders(), allMovements(), allExpenses(), allCloseouts()])
-    // 初次使用時建立一個活動與示範商品，方便立刻測試。
-    if (e.length === 0) {
-      const starter: EventRecord = { id: uid(), name: '展場測試活動', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), active: true }
-      await saveEvent(starter)
-      e.push(starter)
-    }
-    if (p.length === 0) {
-      const samples: Product[] = [
-        { id: uid(), name: '熊鼠', variant: '一期色', price: 1800, priceTwd: 1800, priceJpy: null, stock: 8, updatedAt: new Date().toISOString() },
-        { id: uid(), name: '章魚貓貓', variant: '一期色', price: 1500, priceTwd: 1500, priceJpy: null, stock: 10, updatedAt: new Date().toISOString() },
-        { id: uid(), name: '熊鼠', variant: '合作塗裝', price: 3500, priceTwd: 3500, priceJpy: null, stock: 3, updatedAt: new Date().toISOString() },
-        { id: uid(), name: '小吊飾', variant: '周邊商品', price: 250, priceTwd: 250, priceJpy: null, stock: 20, updatedAt: new Date().toISOString() }
-      ]
-      for (const product of samples) await saveProduct(product)
-      p.push(...samples)
-    }
     setProducts(p); setEvents(e); setOrders(o); setMovements(m); setExpenses(ex); setCloseouts(co)
     setEventId(current => current || e.find(x => x.active)?.id || e[0]?.id || '')
   }, [])
@@ -307,7 +291,6 @@ export default function App() {
   if (supabase && !sessionUser) {
     return <main className="auth-shell"><section className="auth-card">
       <div className="auth-language language-switch"><button className={language === 'zh-TW' ? 'selected' : ''} onClick={() => setLanguage('zh-TW')}>繁中</button><button className={language === 'ja-JP' ? 'selected' : ''} onClick={() => setLanguage('ja-JP')}>日本語</button></div><div className="eyebrow">{t('展場銷售管理','イベント販売管理')}</div><h1>SOFUBI POS</h1>
-      <p className="auth-intro">{t('請使用已建立並獲授權的帳號登入。Mac 與手機請使用同一組 Email 和密碼。','登録済みの承認されたアカウントでログインしてください。Macとスマートフォンで同じメールアドレスとパスワードを使用します。')}</p>
       <form className="auth-form" onSubmit={handleSignIn}>
         <label htmlFor="auth-email">Email</label>
         <input id="auth-email" type="email" autoComplete="username" required value={authEmail} onChange={e => setAuthEmail(e.target.value)} />
@@ -316,7 +299,6 @@ export default function App() {
         {authError && <p className="auth-error">{authError}</p>}
         <button className="primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? t('登入中…','ログイン中…') : t('登入雲端 POS','クラウドPOSにログイン')}</button>
       </form>
-      <p className="auth-footnote">{t('此版本不提供公開註冊。請先在 Supabase Dashboard 的 Authentication → Users 建立專用 POS 帳號，並確認已套用安全性 SQL。','このバージョンでは公開登録できません。Supabase Dashboard の Authentication → Users で専用 POS アカウントを作成し、セキュリティ SQL が適用されていることを確認してください。')}</p>
       {!navigator.onLine && <p className="auth-error">{t('目前離線，需連線才能登入。', 'オフラインです。ログインにはネット接続が必要です。')}</p>}
     </section></main>
   }
@@ -1197,7 +1179,15 @@ export default function App() {
   return <main className="app">
     <header className="topbar">
       <div><div className="eyebrow">{t('展場銷售管理', 'イベント販売管理')}</div><h1>SOFUBI POS</h1></div>
-      <div className="topbar-actions"><div className="language-switch" aria-label="Language"><button className={language === 'zh-TW' ? 'selected' : ''} onClick={() => { setLanguage('zh-TW'); setCart({}); setCashReceived('') }}>繁中</button><button className={language === 'ja-JP' ? 'selected' : ''} onClick={() => { setLanguage('ja-JP'); setCart({}); setCashReceived('') }}>日本語</button></div>{sessionUser && <button className="secondary signout-button" onClick={() => void handleSignOut()}>{t('登出', 'ログアウト')}</button>}<div className={`connection ${online ? 'online' : 'offline'}`}><span />{online ? t('線上', 'オンライン') : t('離線', 'オフライン')}</div></div>
+      <div className="topbar-actions"><div className="language-switch" aria-label="Language"><button className={language === 'zh-TW' ? 'selected' : ''} onClick={() => { setLanguage('zh-TW'); setCart({}); setCashReceived('') }}>繁中</button><button className={language === 'ja-JP' ? 'selected' : ''} onClick={() => { setLanguage('ja-JP'); setCart({}); setCashReceived('') }}>日本語</button></div>{sessionUser && (
+  <span
+    className="signed-in-account"
+    title={sessionUser.email || sessionUser.id}
+  >
+    {t('登入帳號：', 'ログイン中：')}
+    {sessionUser.email || sessionUser.id}
+  </span>
+)}{sessionUser && <button className="secondary signout-button" onClick={() => void handleSignOut()}>{t('登出', 'ログアウト')}</button>}<div className={`connection ${online ? 'online' : 'offline'}`}><span />{online ? t('線上', 'オンライン') : t('離線', 'オフライン')}</div></div>
     </header>
     <section className="eventbar">
       <label htmlFor="event-select">{t('目前活動', '現在のイベント')}</label>

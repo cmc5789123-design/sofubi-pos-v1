@@ -258,3 +258,20 @@ footer{display:flex;justify-content:space-between;align-items:center;color:#777;
 .backup-safety-notes h3{margin:0 0 8px}
 .backup-safety-notes ul{margin:0;padding-left:19px;color:#67675f;font-size:12px;line-height:1.8}
 @media(max-width:700px){.backup-cards{grid-template-columns:1fr}.closeout-summary-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.closeout-currency-block{padding:11px}.closeout-form .form-field-row{grid-template-columns:1fr 1fr;gap:8px}}
+
+.signed-in-account {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #5f5f59;
+}
+
+@media (max-width: 650px) {
+  .signed-in-account {
+    max-width: 145px;
+    font-size: 10px;
+  }
+}
