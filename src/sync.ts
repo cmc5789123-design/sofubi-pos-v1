@@ -6,6 +6,41 @@ const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 export const supabase: SupabaseClient | null = url && key ? createClient(url, key) : null
 
+const PHOTO_BUCKET = 'product-photos'
+
+async function uploadProductPhoto(productId: string, dataUrl: string): Promise<string> {
+  if (!supabase) throw new Error('尚未設定 Supabase')
+  const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/)
+  if (!match) throw new Error('商品照片格式不支援，請重新選擇 JPEG、PNG 或 WebP 圖片。')
+  const mimeType = match[1]
+  const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : 'webp'
+  const binary = atob(match[2])
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  if (bytes.byteLength > 5 * 1024 * 1024) throw new Error('雲端商品照片上限為 5 MB，請縮小圖片後再同步。')
+  const path = `${productId}/product-image.${extension}`
+  const { error } = await supabase.storage.from(PHOTO_BUCKET).upload(path, new Blob([bytes], { type: mimeType }), {
+    upsert: true, contentType: mimeType, cacheControl: '3600'
+  })
+  if (error) throw error
+  return path
+}
+
+async function downloadProductPhoto(path: string): Promise<string | undefined> {
+  if (!supabase) return undefined
+  const { data, error } = await supabase.storage.from(PHOTO_BUCKET).download(path)
+  if (error) {
+    console.warn('商品照片下載失敗', path, error.message)
+    return undefined
+  }
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('商品照片轉換失敗'))
+    reader.readAsDataURL(data)
+  })
+}
+
 async function ensureSession() {
   if (!supabase) throw new Error('尚未設定 Supabase')
   const { data, error: sessionError } = await supabase.auth.getSession()
@@ -80,8 +115,14 @@ export async function pullCloudData(options: { forceStockFromCloud?: boolean } =
       const remoteMs = Date.parse(remoteUpdated)
       const localMs = local ? Date.parse(local.updatedAt) : Number.NEGATIVE_INFINITY
       if (!local || (Number.isFinite(remoteMs) && (!Number.isFinite(localMs) || remoteMs > localMs))) {
-        await saveProduct(mapCloudProduct(row, local))
+        const cloudPhoto = row.photo_url ? await downloadProductPhoto(row.photo_url) : undefined
+        await saveProduct({ ...mapCloudProduct(row, local), photo: cloudPhoto ?? local?.photo })
       } else if (local) {
+        // 本機缺少照片時，仍嘗試從私人 Storage 補回照片，不影響商品其他欄位的衝突判斷。
+        if (!local.photo && row.photo_url) {
+          const cloudPhoto = await downloadProductPhoto(row.photo_url)
+          if (cloudPhoto) await saveProduct({ ...local, photo: cloudPhoto })
+        }
         // 僅補上舊版本機資料尚未具有的新欄位；已明確輸入 null 的價格不會被舊雲端值覆蓋。
         let merged: Product = { ...local }
         if (local.priceTwd === undefined) merged.priceTwd = row.price_twd ?? row.price ?? null
@@ -225,18 +266,20 @@ export async function syncPendingOrders(): Promise<{ synced: number; error?: str
     }
 
     for (const p of products) {
-      const { data: remote, error: readError } = await supabase.from('products').select('id,updated_at,stock').eq('id', p.id).maybeSingle()
+      const { data: remote, error: readError } = await supabase.from('products').select('id,updated_at,stock,photo_url').eq('id', p.id).maybeSingle()
       if (readError) throw readError
-      if (!remote || Date.parse(p.updatedAt) > Date.parse(remote.updated_at)) {
+      if (!remote || Date.parse(p.updatedAt) > Date.parse(remote.updated_at) || (Boolean(p.photo?.startsWith('data:image/')) && !remote.photo_url)) {
         const twd = p.priceTwd === undefined ? p.price : p.priceTwd
         const jpy = p.priceJpy ?? null
         const legacyPrice = twd ?? jpy ?? p.price ?? 0
+        let photoUrl: string | null = remote?.photo_url ?? null
+        if (p.photo?.startsWith('data:image/')) photoUrl = await uploadProductPhoto(p.id, p.photo)
         const { error } = await supabase.from('products').upsert({
           id: p.id, name: p.name, variant: p.variant, category: p.category ?? '未分類',
           description: p.description ?? '', price: legacyPrice,
           price_twd: twd ?? null, price_jpy: jpy,
           // Existing stock is server-owned; product metadata edits must never overwrite concurrent sales.
-          stock: remote ? remote.stock : p.stock, low_stock_threshold: p.lowStockThreshold ?? 3, photo_url: null,
+          stock: remote ? remote.stock : p.stock, low_stock_threshold: p.lowStockThreshold ?? 3, photo_url: photoUrl,
           is_active: p.isActive !== false, updated_at: p.updatedAt
         }, { onConflict: 'id' })
         if (error) throw error

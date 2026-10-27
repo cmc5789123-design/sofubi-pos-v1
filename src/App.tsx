@@ -1176,6 +1176,38 @@ export default function App() {
     return Array.from(map.values()).sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name))
   })()
 
+  if (!supabase) {
+    return <main className="app" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px' }}>
+      <section className="panel" style={{ width: '100%', maxWidth: '520px', padding: '28px' }}>
+        <div className="eyebrow">{t('系統設定', 'システム設定')}</div>
+        <h1 style={{ marginTop: '8px' }}>SOFUBI POS</h1>
+        <h2>{t('雲端登入尚未設定', 'クラウドログインが未設定です')}</h2>
+        <p>{t('此版本未取得 Supabase 環境設定，因此已暫停 POS 操作，避免未登入時直接進入主畫面。請在 Vercel 專案設定的 Environment Variables 中確認 VITE_SUPABASE_URL 與 VITE_SUPABASE_ANON_KEY 已設定並包含 Preview 環境，然後重新部署。', 'このデプロイにはSupabase環境設定がありません。未ログインでPOSを操作できないよう停止しました。VercelのEnvironment VariablesでVITE_SUPABASE_URLとVITE_SUPABASE_ANON_KEYがPreview環境に設定されているか確認し、再デプロイしてください。')}</p>
+      </section>
+    </main>
+  }
+
+  if (authLoading || !sessionUser) {
+    return <main className="app" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px' }}>
+      <section className="panel" style={{ width: '100%', maxWidth: '420px', padding: '28px' }}>
+        <div className="eyebrow">{t('展場銷售管理', 'イベント販売管理')}</div>
+        <h1 style={{ marginTop: '8px' }}>SOFUBI POS</h1>
+        {authLoading ? <p>{t('正在確認登入狀態…', 'ログイン状態を確認しています…')}</p> : <>
+          <h2>{t('請先登入', 'ログインしてください')}</h2>
+          <p className="muted">{t('登入授權帳號後，才能查看及操作 POS 雲端資料。', '許可されたアカウントでログインすると、POSのクラウドデータを表示・操作できます。')}</p>
+          <form onSubmit={handleSignIn} style={{ display: 'grid', gap: '12px', marginTop: '20px' }}>
+            <label htmlFor="auth-email">{t('Email', 'メールアドレス')}</label>
+            <input id="auth-email" type="email" autoComplete="username" required value={authEmail} onChange={e => setAuthEmail(e.target.value)} />
+            <label htmlFor="auth-password">{t('密碼', 'パスワード')}</label>
+            <input id="auth-password" type="password" autoComplete="current-password" required value={authPassword} onChange={e => setAuthPassword(e.target.value)} />
+            {authError && <p role="alert" style={{ color: '#b42318', overflowWrap: 'anywhere' }}>{authError}</p>}
+            <button className="primary" type="submit" disabled={authBusy}>{authBusy ? t('登入中…', 'ログイン中…') : t('登入', 'ログイン')}</button>
+          </form>
+        </>}
+      </section>
+    </main>
+  }
+
   return <main className="app">
     <header className="topbar">
       <div><div className="eyebrow">{t('展場銷售管理', 'イベント販売管理')}</div><h1>SOFUBI POS</h1></div>
