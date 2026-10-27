@@ -1,0 +1,23 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# Local environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Vercel local settings
+.vercel/
+
+# macOS files
+.DS_Store
+
+/Supabase-Ssrc/backup/
+
+# Local Supabase files
+/Supabase-S
+/Supabase-S*
+
+# Local source backups
+/src/backup/
