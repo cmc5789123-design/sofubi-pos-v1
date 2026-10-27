@@ -188,7 +188,7 @@ export default function App() {
       if (error) setAuthError(error.message)
       const session = data.session
       if (session?.user?.is_anonymous) {
-        await supabase.auth.signOut()
+        await supabase?.auth.signOut()
         if (!alive) return
         setSessionUser(null)
       } else {
