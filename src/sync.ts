@@ -118,6 +118,11 @@ export async function pullCloudData(options: { forceStockFromCloud?: boolean } =
         const cloudPhoto = row.photo_url ? await downloadProductPhoto(row.photo_url) : undefined
         await saveProduct({ ...mapCloudProduct(row, local), photo: cloudPhoto ?? local?.photo })
       } else if (local) {
+        // 本機缺少照片時，仍嘗試從私人 Storage 補回照片，不影響商品其他欄位的衝突判斷。
+        if (!local.photo && row.photo_url) {
+          const cloudPhoto = await downloadProductPhoto(row.photo_url)
+          if (cloudPhoto) await saveProduct({ ...local, photo: cloudPhoto })
+        }
         // 僅補上舊版本機資料尚未具有的新欄位；已明確輸入 null 的價格不會被舊雲端值覆蓋。
         let merged: Product = { ...local }
         if (local.priceTwd === undefined) merged.priceTwd = row.price_twd ?? row.price ?? null
