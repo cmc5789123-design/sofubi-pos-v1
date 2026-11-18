@@ -62,8 +62,11 @@ export default function App() {
   const [eventId, setEventId] = useState('')
   // 活動報表使用獨立篩選器；空字串代表全部活動，不影響目前結帳活動。
   const [reportEventId, setReportEventId] = useState('')
+  const [reportCategory, setReportCategory] = useState('')
   const [tab, setTab] = useState<'sale'|'orders'|'products'|'events'|'report'|'closeout'|'backup'>('sale')
   const [cart, setCart] = useState<Record<string, number>>({})
+  // cart stores total stock quantity; PR quantities are tracked separately.
+  const [cartPr, setCartPr] = useState<Record<string, number>>({})
   const checkoutLock = useRef(false)
   // 同一裝置若遇到網路逾時，重試時重用相同 order ID，讓資料庫 RPC 可冪等判斷。
   const pendingCheckoutRef = useRef<{ signature: string; orderId: string; createdAt: string } | null>(null)
@@ -306,9 +309,13 @@ export default function App() {
     : activeProducts.filter(p => activeEvent.productIds?.includes(p.id))
   const saleProductsToShow = sortProducts(filterByCategory(saleProducts, saleCategory), saleSort)
   const cartItems = useMemo(() => products.filter(p => p.isActive !== false && (!activeEvent || activeEvent.productIds === undefined || activeEvent.productIds.includes(p.id)) && getCurrentPrice(p) !== null && (cart[p.id] || 0) > 0), [products, cart, activeEvent, language])
-  const total = cartItems.reduce((sum, p) => sum + (getCurrentPrice(p) ?? 0) * cart[p.id], 0)
+  const paidQuantityFor = (productId: string) => Math.max(0, (cart[productId] || 0) - (cartPr[productId] || 0))
+  // PR quantity is excluded from the amount due.
+  const total = cartItems.reduce((sum, p) => sum + (getCurrentPrice(p) ?? 0) * paidQuantityFor(p.id), 0)
   const cashReceivedNumber = cashReceived.trim() === '' ? null : Number(cashReceived)
-  const cashReceivedIsValid = cashReceivedNumber !== null && Number.isSafeInteger(cashReceivedNumber) && cashReceivedNumber >= total
+  const cashReceivedIsValid = total === 0
+    ? cashReceived.trim() === '' || (cashReceivedNumber !== null && Number.isSafeInteger(cashReceivedNumber) && cashReceivedNumber === 0)
+    : cashReceivedNumber !== null && Number.isSafeInteger(cashReceivedNumber) && cashReceivedNumber >= total
 
   if (supabase && authLoading) {
     return <main className="auth-shell"><section className="auth-card"><div className="auth-language language-switch"><button className={language === 'zh-TW' ? 'selected' : ''} onClick={() => setLanguage('zh-TW')}>繁中</button><button className={language === 'ja-JP' ? 'selected' : ''} onClick={() => setLanguage('ja-JP')}>日本語</button></div><div className="eyebrow">{t('展場銷售管理','イベント販売管理')}</div><h1>SOFUBI POS</h1><p className="muted">{t('正在確認登入狀態…','ログイン状態を確認しています…')}</p></section></main>
@@ -349,11 +356,15 @@ export default function App() {
   }
   function changeQty(id: string, delta: number) {
     const product = products.find(p => p.id === id)
+    const next = Math.max(0, Math.min(product?.stock ?? 0, (cart[id] || 0) + delta))
+    setCart(c => ({ ...c, [id]: next }))
+    if ((cartPr[id] || 0) > next) setCartPr(pr => ({ ...pr, [id]: next }))
     setCashReceived('')
-    setCart(c => {
-      const next = Math.max(0, Math.min(product?.stock ?? 0, (c[id] || 0) + delta))
-      return { ...c, [id]: next }
-    })
+  }
+  function changePrQty(id: string, value: number) {
+    const next = Math.max(0, Math.min(cart[id] || 0, Math.floor(Number.isFinite(value) ? value : 0)))
+    setCartPr(pr => ({ ...pr, [id]: next }))
+    setCashReceived('')
   }
 
   async function checkout() {
@@ -368,17 +379,18 @@ export default function App() {
     try {
       if (!activeEvent) { setNotice(t('請先建立或選擇活動','先にイベントを作成または選択してください')); return }
       if (!cartItems.length) { setNotice(t('請先選擇商品','先に商品を選択してください')); return }
+      const actualCashReceived = total === 0 && cashReceivedNumber === null ? 0 : cashReceivedNumber
       if (payment === '現金') {
-        if (cashReceivedNumber === null || cashReceived.trim() === '') {
+        if (actualCashReceived === null || (cashReceived.trim() === '' && total > 0)) {
           setNotice(t('請先輸入收款金額，再確認找零。', 'お預かり金額を入力して、お釣りを確認してください。'))
           return
         }
-        if (!Number.isSafeInteger(cashReceivedNumber)) {
+        if (!Number.isSafeInteger(actualCashReceived)) {
           setNotice(t('收款金額請輸入整數。', 'お預かり金額は整数で入力してください。'))
           return
         }
-        if (cashReceivedNumber < total) {
-          setNotice(t(`收款不足，還差 ${money(total - cashReceivedNumber, currentCurrency, language)}。`, `お預かり金額が不足しています。不足額：${money(total - cashReceivedNumber, currentCurrency, language)}。`))
+        if (actualCashReceived < total) {
+          setNotice(t(`收款不足，還差 ${money(total - actualCashReceived, currentCurrency, language)}。`, `お預かり金額が不足しています。不足額：${money(total - actualCashReceived, currentCurrency, language)}。`))
           return
         }
       }
@@ -390,8 +402,14 @@ export default function App() {
       }
 
       const cartSnapshot = { ...cart }
+      const cartPrSnapshot = { ...cartPr }
       const itemsToSell = cartItems
-        .map(p => ({ ...p, quantity: cartSnapshot[p.id] || 0 }))
+        .map(p => ({
+          ...p,
+          quantity: cartSnapshot[p.id] || 0,
+          paidQuantity: Math.max(0, (cartSnapshot[p.id] || 0) - (cartPrSnapshot[p.id] || 0)),
+          prQuantity: Math.max(0, Math.min(cartSnapshot[p.id] || 0, cartPrSnapshot[p.id] || 0))
+        }))
         .filter(p => p.quantity > 0)
       if (!itemsToSell.length) { setNotice(t('請先選擇商品','先に商品を選択してください')); return }
 
@@ -401,7 +419,7 @@ export default function App() {
         eventId: activeEvent.id,
         payment, currency,
         items: itemsToSell
-          .map(p => ({ productId: p.id, quantity: p.quantity, unitPrice: getCurrentPrice(p) }))
+          .map(p => ({ productId: p.id, quantity: p.quantity, paidQuantity: p.paidQuantity, prQuantity: p.prQuantity, unitPrice: getCurrentPrice(p) }))
           .sort((a, b) => a.productId.localeCompare(b.productId))
       })
       const existingAttempt = pendingCheckoutRef.current?.signature === signature
@@ -422,7 +440,9 @@ export default function App() {
         variant: p.variant,
         unitPrice: getCurrentPrice(p) ?? 0,
         quantity: p.quantity,
-        lineTotal: (getCurrentPrice(p) ?? 0) * p.quantity
+        paidQuantity: p.paidQuantity,
+        prQuantity: p.prQuantity,
+        lineTotal: (getCurrentPrice(p) ?? 0) * p.paidQuantity
       }))
       const orderTotal = items.reduce((sum, item) => sum + item.lineTotal, 0)
       const order: Order = {
@@ -434,8 +454,8 @@ export default function App() {
         currency,
         items,
         total: orderTotal,
-        cashReceived: payment === '現金' ? cashReceivedNumber : null,
-        changeDue: payment === '現金' && cashReceivedNumber !== null ? cashReceivedNumber - orderTotal : null,
+        cashReceived: payment === '現金' ? (orderTotal === 0 && cashReceivedNumber === null ? 0 : cashReceivedNumber) : null,
+        changeDue: payment === '現金' ? ((orderTotal === 0 && cashReceivedNumber === null ? 0 : cashReceivedNumber ?? 0) - orderTotal) : null,
         status: 'completed',
         updatedAt: createdAt,
         synced: false
@@ -455,7 +475,11 @@ export default function App() {
             total: order.total,
             cash_received: order.cashReceived ?? null,
             change_due: order.changeDue ?? null,
-            items: order.items
+            items: order.items.map(item => ({
+              ...item,
+              paidQuantity: item.paidQuantity ?? item.quantity,
+              prQuantity: item.prQuantity ?? 0
+            }))
           }
         })
 
@@ -466,7 +490,7 @@ export default function App() {
           const existing = (await allOrders()).find(o => o.id === orderId)
           if (existing) {
             pendingCheckoutRef.current = null
-            setCart({})
+            setCart({}); setCartPr({})
             setCashReceived('')
             setNotice(t(`訂單 ${orderId.slice(0, 8)} 已在雲端完成；已重新載入資料，請勿再次結帳。`,`注文 ${orderId.slice(0, 8)} はクラウドで確定済みです。データを再読込しました。再会計しないでください。`))
             return
@@ -479,7 +503,7 @@ export default function App() {
         // RPC 成功時，訂單、庫存和 stock_movements 已在雲端一起提交。
         // 本機以 pull 取得雲端結果，避免拿本機舊庫存覆寫伺服器庫存。
         pendingCheckoutRef.current = null
-        setCart({})
+        setCart({}); setCartPr({})
         setCashReceived('')
         const pull = await pullCloudData({ forceStockFromCloud: true })
         if (pull.error) {
@@ -516,7 +540,7 @@ export default function App() {
 
       await commitSale(order, updated, movements)
       pendingCheckoutRef.current = null
-      setCart({})
+      setCart({}); setCartPr({})
       setCashReceived('')
       setNotice(t(`結帳成功，訂單 ${orderId.slice(0, 8)}`, `会計が完了しました。注文 ${orderId.slice(0, 8)}`))
       await refresh()
@@ -953,7 +977,7 @@ export default function App() {
       await saveEvent(next)
       await refresh()
       setEventId(next.id)
-      setCart({})
+      setCart({}); setCartPr({})
       setCashReceived('')
       setEventFormOpen(false)
       setEditingEventId(null)
@@ -969,13 +993,13 @@ export default function App() {
 
   function exportCsv(scope: 'current' | 'report' = 'current') {
     // 使用 BOM，讓 Excel 開啟繁體中文 CSV 時較不容易亂碼。
-    const rows = [['訂單ID','活動','時間','幣別','付款方式','商品','款式','單價','數量','小計','訂單總額','實收','找零','訂單狀態','取消／退款備註','同步狀態']]
+    const rows = [['訂單ID','活動','時間','幣別','付款方式','商品','款式','單價','一般購買數量','公關品數量','總扣庫存數量','小計（不含公關品）','訂單總額','實收','找零','訂單狀態','取消／退款備註','同步狀態']]
     // 訂單頁匯出目前活動；報表頁匯出報表篩選結果（可為全部活動）。
     const list = orders.filter(o => scope === 'report' ? (!reportEventId || o.eventId === reportEventId) : (!eventId || o.eventId === eventId))
     for (const o of list) for (const item of o.items) rows.push([
       o.id, o.eventName, new Date(o.createdAt).toLocaleString(language), o.currency || 'TWD', o.payment,
-      item.name, item.variant, String(item.unitPrice), String(item.quantity),
-      String(item.lineTotal), String(o.total), o.cashReceived == null ? '' : String(o.cashReceived), o.changeDue == null ? '' : String(o.changeDue), o.status || 'completed', o.reversalNote || '', o.synced ? '已同步' : '待同步'
+      item.name, item.variant, String(item.unitPrice), String(item.paidQuantity ?? item.quantity),
+      String(item.prQuantity ?? 0), String(item.quantity), String(item.lineTotal), String(o.total), o.cashReceived == null ? '' : String(o.cashReceived), o.changeDue == null ? '' : String(o.changeDue), o.status || 'completed', o.reversalNote || '', o.synced ? '已同步' : '待同步'
     ])
     const csv = '\uFEFF' + rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
@@ -1177,7 +1201,7 @@ export default function App() {
   const reportExpenses = expenses.filter(e => e.isActive !== false && (!reportEventId || e.eventId === reportEventId))
   const reportRevenueTwd = reportOrders.filter(o => (o.currency || 'TWD') === 'TWD').reduce((sum, o) => sum + o.total, 0)
   const reportRevenueJpy = reportOrders.filter(o => o.currency === 'JPY').reduce((sum, o) => sum + o.total, 0)
-  const reportUnits = reportOrders.reduce((sum, o) => sum + o.items.reduce((s, i) => s + i.quantity, 0), 0)
+  const reportUnits = reportOrders.reduce((sum, o) => sum + o.items.reduce((s, i) => s + (i.paidQuantity ?? i.quantity), 0), 0)
   const eventFeeTwd = reportScopedEvents.filter(e => e.fee != null && (e.feeCurrency || 'TWD') === 'TWD').reduce((sum, e) => sum + Number(e.fee || 0), 0)
   const eventFeeJpy = reportScopedEvents.filter(e => e.fee != null && e.feeCurrency === 'JPY').reduce((sum, e) => sum + Number(e.fee || 0), 0)
   const expenseAmountTwd = reportExpenses.filter(e => e.currency === 'TWD').reduce((sum, e) => sum + e.amount, 0)
@@ -1186,21 +1210,27 @@ export default function App() {
   const reportCostsJpy = eventFeeJpy + expenseAmountJpy
   const reportNetTwd = reportRevenueTwd - reportCostsTwd
   const reportNetJpy = reportRevenueJpy - reportCostsJpy
-  // 依商品彙總銷售數量，台幣與日幣分開，避免把兩種幣別混在一起。
+  // 商品分類跟隨商品目前設定；調整商品分類即可重新整理歷史報表。
+  const reportCategories = Array.from(new Set(products.map(p => p.category?.trim() || '未分類'))).sort((a, b) => a.localeCompare(b))
   const reportProductSales = (() => {
-    const map = new Map<string, { key: string; name: string; variant: string; quantity: number; revenueTwd: number; revenueJpy: number }>()
+    const map = new Map<string, { key: string; name: string; variant: string; category: string; quantity: number; prQuantity: number; stockQuantity: number; revenueTwd: number; revenueJpy: number }>()
     for (const order of reportOrders) {
       for (const item of order.items) {
+        const currentProduct = products.find(p => p.id === item.productId)
+        const category = currentProduct?.category?.trim() || '未分類'
         const key = `${item.productId}::${item.name}::${item.variant}`
-        const row = map.get(key) || { key, name: item.name, variant: item.variant, quantity: 0, revenueTwd: 0, revenueJpy: 0 }
-        row.quantity += item.quantity
+        const row = map.get(key) || { key, name: item.name, variant: item.variant, category, quantity: 0, prQuantity: 0, stockQuantity: 0, revenueTwd: 0, revenueJpy: 0 }
+        row.quantity += item.paidQuantity ?? item.quantity
+        row.prQuantity += item.prQuantity ?? 0
+        row.stockQuantity += item.quantity
         if ((order.currency || 'TWD') === 'JPY') row.revenueJpy += item.lineTotal
         else row.revenueTwd += item.lineTotal
         map.set(key, row)
       }
     }
-    return Array.from(map.values()).sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name))
+    return Array.from(map.values()).sort((a, b) => b.quantity - a.quantity || b.prQuantity - a.prQuantity || a.name.localeCompare(b.name))
   })()
+  const filteredReportProductSales = reportProductSales.filter(row => !reportCategory || row.category === reportCategory)
 
   if (!supabase) {
     return <main className="app" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px' }}>
@@ -1237,7 +1267,7 @@ export default function App() {
   return <main className="app">
     <header className="topbar">
       <div><div className="eyebrow">{t('展場銷售管理', 'イベント販売管理')}</div><h1>SOFUBI POS</h1></div>
-      <div className="topbar-actions"><div className="language-switch" aria-label="Language"><button className={language === 'zh-TW' ? 'selected' : ''} onClick={() => { setLanguage('zh-TW'); setCart({}); setCashReceived('') }}>繁中</button><button className={language === 'ja-JP' ? 'selected' : ''} onClick={() => { setLanguage('ja-JP'); setCart({}); setCashReceived('') }}>日本語</button></div>{sessionUser && (
+      <div className="topbar-actions"><div className="language-switch" aria-label="Language"><button className={language === 'zh-TW' ? 'selected' : ''} onClick={() => { setLanguage('zh-TW'); setCart({}); setCartPr({}); setCashReceived('') }}>繁中</button><button className={language === 'ja-JP' ? 'selected' : ''} onClick={() => { setLanguage('ja-JP'); setCart({}); setCartPr({}); setCashReceived('') }}>日本語</button></div>{sessionUser && (
   <span
     className="signed-in-account"
     title={sessionUser.email || sessionUser.id}
@@ -1249,7 +1279,7 @@ export default function App() {
     </header>
     <section className="eventbar">
       <label htmlFor="event-select">{t('目前活動', '現在のイベント')}</label>
-      <select id="event-select" value={eventId} onChange={e => { setEventId(e.target.value); setCart({}); setCashReceived('') }}>
+      <select id="event-select" value={eventId} onChange={e => { setEventId(e.target.value); setCart({}); setCartPr({}); setCashReceived('') }}>
         {events.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
       </select>
       <button className="secondary" onClick={openNewEventForm}>{t('＋ 新活動', '＋ 新規イベント')}</button>
@@ -1293,7 +1323,7 @@ export default function App() {
         <h2>{t('本筆訂單','今回の注文')}</h2>
         {cartItems.length === 0 && <p className="muted">{t('點選左側商品加入訂單','商品を選択して注文に追加')}</p>}
         {cartItems.map(p => <div className="cart-item" key={p.id}>
-          <div className="cart-item-name"><strong>{p.name}</strong><small>{p.variant}</small><span>{money(getCurrentPrice(p) ?? 0, currentCurrency, language)} × {cart[p.id]}</span></div>
+          <div className="cart-item-name"><strong>{p.name}</strong><small>{p.variant}</small><span>{t('一般購買','通常販売')} {paidQuantityFor(p.id)} · {t('公關品','PR')} {cartPr[p.id] || 0} · {t('總數','合計')} {cart[p.id]}</span><label className="cart-pr-qty">{t('公關品數量','PR数量')}<input type="number" min="0" max={cart[p.id]} step="1" value={cartPr[p.id] || 0} onChange={e => changePrQty(p.id, Number(e.target.value))} /></label></div>
           <div className="qty"><button onClick={() => changeQty(p.id,-1)}>−</button><b>{cart[p.id]}</b><button onClick={() => changeQty(p.id,1)}>＋</button></div>
         </div>)}
         <div className="total"><span>{t('合計','合計')}</span><strong>{money(total, currentCurrency, language)}</strong></div>
@@ -1317,8 +1347,10 @@ export default function App() {
               : money(Math.abs(cashReceivedNumber - total), currentCurrency, language)}</strong>
           </div>
           <small id="cash-change-help" className={cashReceivedNumber !== null && cashReceivedNumber < total ? 'cash-payment-hint short' : 'cash-payment-hint'}>
-            {cashReceivedNumber === null
-              ? t('請輸入實際收到的金額，系統會自動計算找零。', '実際に受け取った金額を入力すると、お釣りを自動計算します。')
+            {total === 0
+              ? t('這筆訂單只有公關品，不需收款；系統會以 0 元完成結帳。', 'PR商品のみの注文です。お支払いは不要で、0円として会計します。')
+              : cashReceivedNumber === null
+                ? t('請輸入實際收到的金額，系統會自動計算找零。', '実際に受け取った金額を入力すると、お釣りを自動計算します。')
               : !Number.isSafeInteger(cashReceivedNumber)
                 ? t('請輸入整數金額。', '整数の金額を入力してください。')
                 : cashReceivedNumber < total
@@ -1331,7 +1363,7 @@ export default function App() {
           <option value="現金">{t('現金','現金')}</option><option value="信用卡">{t('信用卡','クレジットカード')}</option><option value="電子支付">{t('電子支付','電子決済')}</option>
         </select>
         <button className="checkout" onClick={() => void checkout()} disabled={checkoutBusy || cartItems.length === 0 || (payment === '現金' && !cashReceivedIsValid)}>{checkoutBusy ? t('結帳處理中…','会計処理中…') : t('完成結帳','会計する')}</button>
-        <button className="secondary full" onClick={() => { setCart({}); setCashReceived('') }}>{t('清空購物車','カートを空にする')}</button>
+        <button className="secondary full" onClick={() => { setCart({}); setCartPr({}); setCashReceived('') }}>{t('清空購物車','カートを空にする')}</button>
       </aside>
     </div>}
 
@@ -1476,7 +1508,7 @@ export default function App() {
     {tab === 'events' && <section className="panel event-management-panel">
       <div className="section-heading"><div><h2>{t('活動管理', 'イベント管理')}</h2><p className="panel-subtitle">{t('設定日期、地點、費用與本活動販售商品', '日付、場所、参加費、販売商品を設定')}</p></div><button className="primary" onClick={openNewEventForm}>＋ {t('新增活動', 'イベントを追加')}</button></div>
       {events.map(e => <div className="event-list-row" key={e.id}>
-        <button className="event-row" onClick={() => { setEventId(e.id); setCart({}); setCashReceived('') }}>
+        <button className="event-row" onClick={() => { setEventId(e.id); setCart({}); setCartPr({}); setCashReceived('') }}>
           <span><strong>{e.name}</strong><small>{[e.eventDate, e.location, e.fee == null ? '' : `${money(e.fee, e.feeCurrency || 'TWD', language)} ${t('活動費','参加費')}`, `${orders.filter(o => o.eventId === e.id).length} ${t('筆訂單','件の注文')}`].filter(Boolean).join(' · ')}</small><small>{t('商品數','商品数')}: {(e.productIds === undefined ? activeProducts.map(p=>p.id) : e.productIds).length}</small></span>
           <span>{e.id === eventId ? t('目前選取 ✓', '選択中 ✓') : t('切換活動', '切り替え')}</span>
         </button>
@@ -1500,7 +1532,7 @@ export default function App() {
     </section>}
     {tab === 'report' && <section className="panel">
       <div className="section-heading"><div><h2>{t('活動報表','売上レポート')}</h2><p className="panel-subtitle">{t('可檢視單場活動，或彙總全部活動；台幣與日幣分開統計。','イベント別または全イベントの集計を表示します。台湾ドルと日本円は別々に集計します。')}</p></div><button className="secondary" onClick={() => exportCsv('report')}>{t('匯出目前報表 CSV','表示中のレポートをCSV出力')}</button></div>
-      <div className="report-toolbar"><label htmlFor="report-event-select">{t('報表活動','レポート対象イベント')}<select id="report-event-select" value={reportEventId} onChange={e => setReportEventId(e.target.value)}><option value="">{t('全部活動','すべてのイベント')}</option>{events.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label><p>{t('目前範圍：','表示範囲：')}<strong>{reportEventId ? (events.find(e => e.id === reportEventId)?.name || t('未知活動','不明なイベント')) : t('全部活動','すべてのイベント')}</strong></p></div>
+      <div className="report-toolbar"><label htmlFor="report-event-select">{t('報表活動','レポート対象イベント')}<select id="report-event-select" value={reportEventId} onChange={e => setReportEventId(e.target.value)}><option value="">{t('全部活動','すべてのイベント')}</option>{events.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label><label htmlFor="report-category-select">{t('商品分類','商品カテゴリ')}<select id="report-category-select" value={reportCategory} onChange={e => setReportCategory(e.target.value)}><option value="">{t('全部分類','すべてのカテゴリ')}</option>{reportCategories.map(category => <option key={category} value={category}>{category}</option>)}</select></label><p>{t('目前範圍：','表示範囲：')}<strong>{reportEventId ? (events.find(e => e.id === reportEventId)?.name || t('未知活動','不明なイベント')) : t('全部活動','すべてのイベント')}</strong></p></div>
       <div className="stats stats-four"><div><small>{t('台幣營業額','台湾ドル売上')}</small><strong>{money(reportRevenueTwd,'TWD',language)}</strong></div><div><small>{t('日幣營業額','日本円売上')}</small><strong>{money(reportRevenueJpy,'JPY',language)}</strong></div><div><small>{t('有效訂單數','有効注文数')}</small><strong>{reportOrders.length}</strong></div><div><small>{t('售出件數','販売個数')}</small><strong>{reportUnits}</strong></div></div>
       {reportReversedCount > 0 && <p className="report-warning">{t(`此範圍另有 ${reportReversedCount} 筆已取消／退款訂單，不計入營業額。`,`この範囲には取消・返金済み注文が ${reportReversedCount} 件あり、売上には含まれません。`)}</p>}
       <h3>{t('活動支出與淨收益','イベント経費と純利益')}</h3>
@@ -1519,7 +1551,8 @@ export default function App() {
         {reportExpenses.length===0 && <p className="muted">{t('目前範圍尚無其他支出紀錄。','選択範囲にその他の経費はありません。')}</p>}
       </div>
       <h3>{t('商品銷售明細','商品別売上')}</h3>
-      {reportProductSales.length > 0 ? <div className="report-table-wrap"><table className="report-table"><thead><tr><th>{t('商品','商品')}</th><th>{t('款式','バリエーション')}</th><th>{t('售出數量','販売数')}</th><th>{t('台幣銷售','台湾ドル売上')}</th><th>{t('日幣銷售','日本円売上')}</th></tr></thead><tbody>{reportProductSales.map(row => <tr key={row.key}><td>{row.name}</td><td>{row.variant}</td><td>{row.quantity}</td><td>{money(row.revenueTwd,'TWD',language)}</td><td>{money(row.revenueJpy,'JPY',language)}</td></tr>)}</tbody></table></div> : <p className="muted">{t('目前範圍沒有銷售紀錄。','選択範囲に売上記録はありません。')}</p>}
+      <p className="panel-subtitle">{t('分類依商品目前設定顯示；修改商品分類後，過去訂單也會跟著重新分類。','カテゴリは現在の商品設定に従います。商品カテゴリを変更すると過去の注文表示も更新されます。')}</p>
+      {filteredReportProductSales.length > 0 ? <div className="report-table-wrap"><table className="report-table"><thead><tr><th>{t('商品分類','カテゴリ')}</th><th>{t('商品','商品')}</th><th>{t('款式','バリエーション')}</th><th>{t('一般購買','通常販売')}</th><th>{t('公關品','PR')}</th><th>{t('總扣庫存','在庫減算')}</th><th>{t('台幣銷售','台湾ドル売上')}</th><th>{t('日幣銷售','日本円売上')}</th></tr></thead><tbody>{filteredReportProductSales.map(row => <tr key={row.key}><td>{row.category}</td><td>{row.name}</td><td>{row.variant}</td><td>{row.quantity}</td><td>{row.prQuantity}</td><td>{row.stockQuantity}</td><td>{money(row.revenueTwd,'TWD',language)}</td><td>{money(row.revenueJpy,'JPY',language)}</td></tr>)}</tbody></table></div> : <p className="muted">{t('目前範圍沒有符合分類的銷售紀錄。','選択範囲に該当するカテゴリの売上記録はありません。')}</p>}
       <h3>{t('目前剩餘庫存（所有在售商品）','現在の在庫（販売中の商品）')}</h3>
       {activeProducts.map(p => <div className="stock-row" key={p.id}><span>{p.name}／{p.variant}</span><strong>{p.stock}</strong></div>)}
       <p className="hint">{t('營業額按訂單實際幣別分開計算，不會將台幣與日幣直接相加。選擇「全部活動」時會合併所有活動訂單；CSV 也會依此範圍匯出。','売上は注文の通貨ごとに集計し、台湾ドルと日本円を合算しません。「すべてのイベント」を選ぶと全イベントの注文を集計し、CSVも同じ範囲で出力します。')}</p>
@@ -1604,7 +1637,7 @@ export default function App() {
       <p className="muted">{detail.eventName} · {new Date(detail.createdAt).toLocaleString(language)}</p>
       <p className="muted">訂單 ID：{detail.id}</p>
       <p className={`order-status status-${detail.status || 'completed'}`}>{t('訂單狀態：','注文状態：')}{orderStatusLabel(detail.status || 'completed', language)}</p>
-      {detail.items.map((item, i) => <div className="stock-row" key={`${item.productId}-${i}`}><span>{item.name}／{item.variant} × {item.quantity}</span><strong>{money(item.lineTotal, detail.currency || 'TWD', language)}</strong></div>)}
+      {detail.items.map((item, i) => <div className="stock-row" key={`${item.productId}-${i}`}><span>{item.name}／{item.variant}<small className="order-item-qty-detail">{t('一般購買','通常販売')} {item.paidQuantity ?? item.quantity} · {t('公關品','PR')} {item.prQuantity ?? 0} · {t('扣庫存','在庫減算')} {item.quantity}</small></span><strong>{money(item.lineTotal, detail.currency || 'TWD', language)}</strong></div>)}
       <div className="total"><span>{t(detail.payment, detail.payment === '信用卡' ? 'クレジットカード' : detail.payment === '電子支付' ? '電子決済' : '現金')}</span><strong>{money(detail.total, detail.currency || 'TWD', language)}</strong></div>
       {detail.cashReceived != null && <div className="receipt-detail-row"><span>{t('實收金額','お預かり金額')}</span><strong>{money(detail.cashReceived, detail.currency || 'TWD', language)}</strong></div>}
       {detail.changeDue != null && <div className="receipt-detail-row"><span>{t('找零','お釣り')}</span><strong>{money(detail.changeDue, detail.currency || 'TWD', language)}</strong></div>}
