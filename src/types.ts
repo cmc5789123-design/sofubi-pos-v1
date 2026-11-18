@@ -42,7 +42,12 @@ export interface OrderItem {
   name: string
   variant: string
   unitPrice: number
+  /** Total quantity removed from stock (paidQuantity + prQuantity). */
   quantity: number
+  /** Paid units; absent on legacy orders means quantity. */
+  paidQuantity?: number
+  /** Promotional / PR units; absent on legacy orders means zero. */
+  prQuantity?: number
   lineTotal: number
 }
 
