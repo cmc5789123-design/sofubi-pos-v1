@@ -996,11 +996,16 @@ export default function App() {
     const rows = [['訂單ID','活動','時間','幣別','付款方式','商品','款式','單價','一般購買數量','公關品數量','總扣庫存數量','小計（不含公關品）','訂單總額','實收','找零','訂單狀態','取消／退款備註','同步狀態']]
     // 訂單頁匯出目前活動；報表頁匯出報表篩選結果（可為全部活動）。
     const list = orders.filter(o => scope === 'report' ? (!reportEventId || o.eventId === reportEventId) : (!eventId || o.eventId === eventId))
-    for (const o of list) for (const item of o.items) rows.push([
-      o.id, o.eventName, new Date(o.createdAt).toLocaleString(language), o.currency || 'TWD', o.payment,
-      item.name, item.variant, String(item.unitPrice), String(item.paidQuantity ?? item.quantity),
-      String(item.prQuantity ?? 0), String(item.quantity), String(item.lineTotal), String(o.total), o.cashReceived == null ? '' : String(o.cashReceived), o.changeDue == null ? '' : String(o.changeDue), o.status || 'completed', o.reversalNote || '', o.synced ? '已同步' : '待同步'
-    ])
+    for (const o of list) {
+      const exportItems = scope === 'report' && reportCategory
+        ? o.items.filter(item => (products.find(p => p.id === item.productId)?.category?.trim() || '未分類') === reportCategory)
+        : o.items
+      for (const item of exportItems) rows.push([
+        o.id, o.eventName, new Date(o.createdAt).toLocaleString(language), o.currency || 'TWD', o.payment,
+        item.name, item.variant, String(item.unitPrice), String(item.paidQuantity ?? item.quantity),
+        String(item.prQuantity ?? 0), String(item.quantity), String(item.lineTotal), String(o.total), o.cashReceived == null ? '' : String(o.cashReceived), o.changeDue == null ? '' : String(o.changeDue), o.status || 'completed', o.reversalNote || '', o.synced ? '已同步' : '待同步'
+      ])
+    }
     const csv = '\uFEFF' + rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
     const a = document.createElement('a'); a.href = url; a.download = `sofubi-pos-${Date.now()}.csv`; a.click()
@@ -1202,6 +1207,7 @@ export default function App() {
   const reportRevenueTwd = reportOrders.filter(o => (o.currency || 'TWD') === 'TWD').reduce((sum, o) => sum + o.total, 0)
   const reportRevenueJpy = reportOrders.filter(o => o.currency === 'JPY').reduce((sum, o) => sum + o.total, 0)
   const reportUnits = reportOrders.reduce((sum, o) => sum + o.items.reduce((s, i) => s + (i.paidQuantity ?? i.quantity), 0), 0)
+  const reportPrUnits = reportOrders.reduce((sum, o) => sum + o.items.reduce((s, i) => s + (i.prQuantity ?? 0), 0), 0)
   const eventFeeTwd = reportScopedEvents.filter(e => e.fee != null && (e.feeCurrency || 'TWD') === 'TWD').reduce((sum, e) => sum + Number(e.fee || 0), 0)
   const eventFeeJpy = reportScopedEvents.filter(e => e.fee != null && e.feeCurrency === 'JPY').reduce((sum, e) => sum + Number(e.fee || 0), 0)
   const expenseAmountTwd = reportExpenses.filter(e => e.currency === 'TWD').reduce((sum, e) => sum + e.amount, 0)
@@ -1533,7 +1539,7 @@ export default function App() {
     {tab === 'report' && <section className="panel">
       <div className="section-heading"><div><h2>{t('活動報表','売上レポート')}</h2><p className="panel-subtitle">{t('可檢視單場活動，或彙總全部活動；台幣與日幣分開統計。','イベント別または全イベントの集計を表示します。台湾ドルと日本円は別々に集計します。')}</p></div><button className="secondary" onClick={() => exportCsv('report')}>{t('匯出目前報表 CSV','表示中のレポートをCSV出力')}</button></div>
       <div className="report-toolbar"><label htmlFor="report-event-select">{t('報表活動','レポート対象イベント')}<select id="report-event-select" value={reportEventId} onChange={e => setReportEventId(e.target.value)}><option value="">{t('全部活動','すべてのイベント')}</option>{events.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label><label htmlFor="report-category-select">{t('商品分類','商品カテゴリ')}<select id="report-category-select" value={reportCategory} onChange={e => setReportCategory(e.target.value)}><option value="">{t('全部分類','すべてのカテゴリ')}</option>{reportCategories.map(category => <option key={category} value={category}>{category}</option>)}</select></label><p>{t('目前範圍：','表示範囲：')}<strong>{reportEventId ? (events.find(e => e.id === reportEventId)?.name || t('未知活動','不明なイベント')) : t('全部活動','すべてのイベント')}</strong></p></div>
-      <div className="stats stats-four"><div><small>{t('台幣營業額','台湾ドル売上')}</small><strong>{money(reportRevenueTwd,'TWD',language)}</strong></div><div><small>{t('日幣營業額','日本円売上')}</small><strong>{money(reportRevenueJpy,'JPY',language)}</strong></div><div><small>{t('有效訂單數','有効注文数')}</small><strong>{reportOrders.length}</strong></div><div><small>{t('售出件數','販売個数')}</small><strong>{reportUnits}</strong></div></div>
+      <div className="stats stats-four"><div><small>{t('台幣營業額','台湾ドル売上')}</small><strong>{money(reportRevenueTwd,'TWD',language)}</strong></div><div><small>{t('日幣營業額','日本円売上')}</small><strong>{money(reportRevenueJpy,'JPY',language)}</strong></div><div><small>{t('有效訂單數','有効注文数')}</small><strong>{reportOrders.length}</strong></div><div><small>{t('一般購買件數','通常販売数')}</small><strong>{reportUnits}</strong></div><div><small>{t('公關品件數','PR数量')}</small><strong>{reportPrUnits}</strong></div></div>
       {reportReversedCount > 0 && <p className="report-warning">{t(`此範圍另有 ${reportReversedCount} 筆已取消／退款訂單，不計入營業額。`,`この範囲には取消・返金済み注文が ${reportReversedCount} 件あり、売上には含まれません。`)}</p>}
       <h3>{t('活動支出與淨收益','イベント経費と純利益')}</h3>
       <div className="stats stats-four net-profit-stats"><div><small>{t('活動費／支出（TWD）','イベント費用（TWD）')}</small><strong>{money(reportCostsTwd,'TWD',language)}</strong><small>{t(`活動報名費 ${money(eventFeeTwd,'TWD',language)} + 其他支出 ${money(expenseAmountTwd,'TWD',language)}`,`参加費 ${money(eventFeeTwd,'TWD',language)} + その他 ${money(expenseAmountTwd,'TWD',language)}`)}</small></div><div><small>{t('活動費／支出（JPY）','イベント費用（JPY）')}</small><strong>{money(reportCostsJpy,'JPY',language)}</strong><small>{t(`活動報名費 ${money(eventFeeJpy,'JPY',language)} + 其他支出 ${money(expenseAmountJpy,'JPY',language)}`,`参加費 ${money(eventFeeJpy,'JPY',language)} + その他 ${money(expenseAmountJpy,'JPY',language)}`)}</small></div><div><small>{t('淨收益（TWD）','純利益（TWD）')}</small><strong className={reportNetTwd < 0 ? 'negative-total' : ''}>{money(reportNetTwd,'TWD',language)}</strong></div><div><small>{t('淨收益（JPY）','純利益（JPY）')}</small><strong className={reportNetJpy < 0 ? 'negative-total' : ''}>{money(reportNetJpy,'JPY',language)}</strong></div></div>
