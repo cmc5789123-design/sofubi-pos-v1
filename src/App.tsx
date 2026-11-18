@@ -97,6 +97,10 @@ export default function App() {
   const [categoryInputOpen, setCategoryInputOpen] = useState(false)
   const [newCategoryName, setNewCategoryName] = useState('')
   const [showArchivedProducts, setShowArchivedProducts] = useState(false)
+  const [inventoryCategory, setInventoryCategory] = useState('全部')
+  const [inventorySort, setInventorySort] = useState('time-newest')
+  const [saleCategory, setSaleCategory] = useState('全部')
+  const [saleSort, setSaleSort] = useState('time-newest')
   const [productActionId, setProductActionId] = useState<string | null>(null)
   const [savingProduct, setSavingProduct] = useState(false)
   const productPhotoInputRef = useRef<HTMLInputElement>(null)
@@ -276,9 +280,31 @@ export default function App() {
     '未分類', '軟膠', '3D列印轉蛋', '吊飾／貼紙', '合作塗裝', '其他',
     ...products.map(p => (p.category || '').trim()), productForm.category.trim()
   ].filter(Boolean)))
+  const sortProducts = (items: Product[], sort: string) => [...items].sort((a, b) => {
+    if (sort === 'time-newest' || sort === 'time-oldest') {
+      // 目前 Product 型別沒有 createdAt；以既有 updatedAt 作為時間排序依據，不新增資料欄位。
+      const difference = Date.parse(a.updatedAt || '') - Date.parse(b.updatedAt || '')
+      return sort === 'time-newest' ? -difference : difference
+    }
+    if (sort === 'name-asc' || sort === 'name-desc') {
+      const difference = a.name.localeCompare(b.name, language, { numeric: true, sensitivity: 'base' })
+      return sort === 'name-asc' ? difference : -difference
+    }
+    const aPrice = getCurrentPrice(a)
+    const bPrice = getCurrentPrice(b)
+    if (aPrice === null && bPrice === null) return a.name.localeCompare(b.name, language)
+    if (aPrice === null) return 1
+    if (bPrice === null) return -1
+    return sort === 'price-high' ? bPrice - aPrice : aPrice - bPrice
+  })
+  const filterByCategory = (items: Product[], category: string) => category === '全部'
+    ? items
+    : items.filter(p => category === '未分類' ? !p.category?.trim() : p.category?.trim() === category)
+  const inventoryProductsToShow = sortProducts(filterByCategory(visibleInventoryProducts, inventoryCategory), inventorySort)
   const saleProducts = activeEvent?.productIds === undefined
     ? activeProducts
     : activeProducts.filter(p => activeEvent.productIds?.includes(p.id))
+  const saleProductsToShow = sortProducts(filterByCategory(saleProducts, saleCategory), saleSort)
   const cartItems = useMemo(() => products.filter(p => p.isActive !== false && (!activeEvent || activeEvent.productIds === undefined || activeEvent.productIds.includes(p.id)) && getCurrentPrice(p) !== null && (cart[p.id] || 0) > 0), [products, cart, activeEvent, language])
   const total = cartItems.reduce((sum, p) => sum + (getCurrentPrice(p) ?? 0) * cart[p.id], 0)
   const cashReceivedNumber = cashReceived.trim() === '' ? null : Number(cashReceived)
@@ -1236,12 +1262,31 @@ export default function App() {
 
     {tab === 'sale' && <div className="sale-layout">
       <section><div className="section-heading"><h2>{t('選擇商品','商品を選択')}</h2><span>{saleProducts.length} {t('項活動商品','件のイベント商品')}</span></div>
+        <div className="product-browser-controls">
+          <label>{t('商品分類', 'カテゴリー')}
+            <select value={saleCategory} onChange={e => setSaleCategory(e.target.value)}>
+              <option value="全部">{t('全部分類', 'すべて')}</option>
+              {categoryOptions.map(category => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </label>
+          <label>{t('排序', '並び替え')}
+            <select value={saleSort} onChange={e => setSaleSort(e.target.value)}>
+              <option value="time-newest">{t('最近更新', '更新が新しい順')}</option>
+              <option value="time-oldest">{t('較早更新', '更新が古い順')}</option>
+              <option value="name-asc">{t('名稱 A–Z', '名前 A–Z')}</option>
+              <option value="name-desc">{t('名稱 Z–A', '名前 Z–A')}</option>
+              <option value="price-high">{t('價格由高至低', '価格が高い順')}</option>
+              <option value="price-low">{t('價格由低至高', '価格が安い順')}</option>
+            </select>
+          </label>
+        </div>
         <div className="product-grid">
-          {saleProducts.map(p => <button className="product-card" key={p.id} onClick={() => addToCart(p)} disabled={p.stock <= 0 || getCurrentPrice(p) === null}>
+          {saleProductsToShow.map(p => <button className="product-card" key={p.id} onClick={() => addToCart(p)} disabled={p.stock <= 0 || getCurrentPrice(p) === null}>
             {p.photo ? <img src={p.photo} alt="" /> : <div className="photo-placeholder">SOFUBI</div>}
             <strong>{p.name}</strong><span className="variant">{p.variant}</span><b>{getCurrentPrice(p) === null ? missingPriceLabel : money(getCurrentPrice(p) ?? 0, currentCurrency, language)}</b><small>{t('庫存','在庫')} {p.stock}</small>
           </button>)}
           {saleProducts.length === 0 && <p className="muted">{t('此活動尚未選擇商品，請到活動管理編輯活動商品。','このイベントに商品が設定されていません。イベント管理で商品を選択してください。')}</p>}
+          {saleProducts.length > 0 && saleProductsToShow.length === 0 && <p className="muted">{t('此分類目前沒有商品。','このカテゴリーの商品はありません。')}</p>}
         </div>
       </section>
       <aside className="cart">
@@ -1309,11 +1354,29 @@ export default function App() {
           </div>
         </div>
         {!showArchivedProducts && lowStockProducts.length > 0 && <div className="low-stock-alert" role="status"><div><strong>{t(`低庫存提醒：${lowStockProducts.length} 項商品`, `低在庫アラート：${lowStockProducts.length} 商品`)}</strong><small>{lowStockProducts.map(p => `${p.name}／${p.variant}（${p.stock}/${p.lowStockThreshold ?? 3}）`).join('、')}</small></div></div>}
+        {!showArchivedProducts && <div className="product-browser-controls inventory-browser-controls">
+          <label>{t('商品分類', 'カテゴリー')}
+            <select value={inventoryCategory} onChange={e => setInventoryCategory(e.target.value)}>
+              <option value="全部">{t('全部分類', 'すべて')}</option>
+              {categoryOptions.map(category => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </label>
+          <label>{t('排序', '並び替え')}
+            <select value={inventorySort} onChange={e => setInventorySort(e.target.value)}>
+              <option value="time-newest">{t('最近更新', '更新が新しい順')}</option>
+              <option value="time-oldest">{t('較早更新', '更新が古い順')}</option>
+              <option value="name-asc">{t('名稱 A–Z', '名前 A–Z')}</option>
+              <option value="name-desc">{t('名稱 Z–A', '名前 Z–A')}</option>
+              <option value="price-high">{t('價格由高至低', '価格が高い順')}</option>
+              <option value="price-low">{t('價格由低至高', '価格が安い順')}</option>
+            </select>
+          </label>
+        </div>}
         <div className="inventory-table-head" aria-hidden="true">
           <span></span><span>{t('商品','商品')}</span><span>{t('款式／配色','バリエーション')}</span><span>{t('售價','価格')}</span><span>{t('庫存','在庫')}</span><span>{t('操作','操作')}</span>
         </div>
         <div className="inventory-list">
-          {visibleInventoryProducts.map(p => <div className={`inventory-row ${p.isActive === false ? 'archived-product-row' : ''}`} key={p.id}>
+          {inventoryProductsToShow.map(p => <div className={`inventory-row ${p.isActive === false ? 'archived-product-row' : ''}`} key={p.id}>
             {p.photo ? <img src={p.photo} alt={`${p.name}商品照片`} /> : <div className="mini-placeholder">圖</div>}
             <span className="inventory-product-main">
               <strong>{p.name}</strong>
@@ -1330,7 +1393,7 @@ export default function App() {
               </>}
             </div>
           </div>)}
-          {visibleInventoryProducts.length === 0 && <p className="muted empty-products">{showArchivedProducts ? t('目前沒有已刪除商品。','削除済み商品はありません。') : t('目前還沒有在售商品，點選「新增商品」建立第一個商品。','販売中の商品はありません。「商品を追加」から登録してください。')}</p>}
+          {inventoryProductsToShow.length === 0 && <p className="muted empty-products">{showArchivedProducts ? t('目前沒有已刪除商品。','削除済み商品はありません。') : activeProducts.length === 0 ? t('目前還沒有在售商品，點選「新增商品」建立第一個商品。','販売中の商品はありません。「商品を追加」から登録してください。') : t('此分類目前沒有商品。','このカテゴリーの商品はありません。')}</p>}
         </div>
         <p className="hint">{t('商品照片可上傳，也可以不附照片。照片目前只保存在選擇照片的裝置，不會同步到其他裝置；商品名稱、款式、分類、描述、雙幣售價與庫存會透過雲端同步。','商品画像は任意です。画像は選択した端末に保存されます。商品名、バリエーション、分類、説明、台湾ドル・日本円価格、在庫はクラウド同期されます。')}</p>
         <div className="stock-history-section">
